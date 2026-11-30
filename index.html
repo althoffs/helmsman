@@ -2,7 +2,7 @@
 <html lang="en" translate="no"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0d2133">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="HELMSMAN"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"><title>HELMSMAN MK 1.8</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"><title>HELMSMAN MK 1.9</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{color-scheme:dark;--page1:#10263a;--page2:#08131e;--hdr:#0d2133;--card:rgba(20,43,62,.96);--line:#29465c;--muted:#a9bdcc;--accent:#55d49a;--onacc:#082027;--cell:#0d2030;--cellb:#29465c;--btnline:#35536a;--ovl:#0b1926;--ovlt:rgba(11,25,38,.93);--seg:#0b1d2b;--track:#3a566b;--text:#f4f8fb;--accdim:var(--accent);--acctint:#0f2d2d}
@@ -199,7 +199,7 @@ button.cell:active{background:#173247}
 
 <header class="hdr"><div class="wrap">
 <div class="toprow">
-<div class="brandline"><h1 class="brand">HELMSMAN</h1><span class="version">MK 1.8</span></div>
+<div class="brandline"><h1 class="brand">HELMSMAN</h1><span class="version">MK 1.9</span></div>
 <div class="hbtns">
 <button class="hbtn" id="mob" aria-label="MOB: press and hold"><span id="mobFill"></span><span class="t">MOB</span></button>
 <button class="hbtn" id="stopwatch" aria-label="Stopwatch"></button>
@@ -353,7 +353,7 @@ button.cell:active{background:#173247}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 let watchId=null,map=null,posMarker=null,trackLine=null,trackCase=null,wpLayer=null,wpLine=null,selectedUnit="kn",latestSpeedMs=null,smoothedSpeedMs=null,lastFixAt=0,currentPosition=null,followMap=true,mapHasFix=false;
-let headingRaw=null,cogDeg=null,sogMs=null,compassOn=false,smH=null,lastHT=0,lastTextT=0,wakeLock=null,curTab="inst",lastDraw=0,lastSea=0,lastPan=0;
+let headingRaw=null,cogDeg=null,sogMs=null,compassOn=false,smH=null,lastHT=0,lastTextT=0,wakeLock=null,curTab="inst",lastDraw=0,lastSea=0,lastPan=0,lookX=0,lookY=0;
 const MIN_DRIFT_SPEED=0.5; // m/s, about 1 kn
 const $=id=>document.getElementById(id);
 const store={get(k){try{return localStorage.getItem("helmsman."+k)}catch(e){return null}},set(k,v){try{localStorage.setItem("helmsman."+k,v)}catch(e){}}};
@@ -491,9 +491,9 @@ function renderWpList(){
  });
  h+=`<div class="wp"><button class="pick" data-sel=""><span class="rad${selId?"":" on"}"></span><span class="nm" style="color:var(--muted)">Show None</span></button></div>`;
  box.innerHTML=h;
- box.querySelectorAll("[data-sel]").forEach(b=>b.onclick=()=>{selId=b.getAttribute("data-sel")||null;saveWps();renderWpList();updateWpUI();drawMapWps()});
+ box.querySelectorAll("[data-sel]").forEach(b=>b.onclick=()=>{selId=b.getAttribute("data-sel")||null;saveWps();renderWpList();updateWpUI();drawMapWps();if(!selId)setFollow(true)});
  box.querySelectorAll("[data-ren]").forEach(b=>b.onclick=()=>{const w=wps.find(v=>v.id===b.getAttribute("data-ren"));if(!w)return;const n=prompt("Waypoint Name",w.n);if(n&&n.trim()){w.n=n.trim().slice(0,40);saveWps();renderWpList();updateWpUI();drawMapWps()}});
- box.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{const w=wps.find(v=>v.id===b.getAttribute("data-del"));if(!w||!confirm("Delete “"+w.n+"”?"))return;wps=wps.filter(v=>v!==w);if(selId===w.id)selId=null;saveWps();renderWpList();updateWpUI();drawMapWps()});
+ box.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{const w=wps.find(v=>v.id===b.getAttribute("data-del"));if(!w||!confirm("Delete “"+w.n+"”?"))return;wps=wps.filter(v=>v!==w);const wasSel=selId===w.id;if(wasSel)selId=null;saveWps();renderWpList();updateWpUI();drawMapWps();if(wasSel)setFollow(true)});
  updateWpUI();
 }
 function addWaypoint(isMob){
@@ -533,7 +533,7 @@ function seaCenter(){
  if(!seaMap)return;
  const p=currentPosition||sunPos;
  if(!p)return;
- seaMap.setView(p,seaMap.getZoom(),{animate:false});
+ placeBoat(seaMap,p,"sea",false);
  if(seaBoat){if(currentPosition){seaBoat.setLatLng(currentPosition);seaBoat.setOpacity(1)}else seaBoat.setOpacity(0)}
 }
 function initSeaMap(){
@@ -550,7 +550,7 @@ function updateSea(lat,lon){
  const now=Date.now();
  lastSea=now;
  if(seaBoat){seaBoat.setLatLng([lat,lon]);seaBoat.setOpacity(1)}
- if(offCenter(seaMap,[lat,lon],.15))seaMap.panTo([lat,lon],{animate:true,duration:.45});
+ if(needsPlace(seaMap,[lat,lon],"sea",0.06))placeBoat(seaMap,[lat,lon],"sea",true);
 }
 function setSeaOpen(on){
  const card=$("cardToggle").parentElement,wasCompass=!$("compassView").hidden,before=wasCompass?card.offsetHeight:0;
@@ -565,7 +565,7 @@ function setSeaOpen(on){
   initSeaMap();setTimeout(()=>{if(seaMap){seaMap.invalidateSize();seaCenter()}},60);
  }else fitWxValues();
 }
-function seaZoomBy(d){if(!seaMap)return;const z=Math.max(8,Math.min(18,seaMap.getZoom()+d));seaMap.setZoom(z);store.set("seazoom",String(z))}
+function seaZoomBy(d){if(!seaMap)return;const z=Math.max(8,Math.min(18,seaMap.getZoom()+d));seaMap.setZoom(z);store.set("seazoom",String(z));setTimeout(()=>{const p=currentPosition||sunPos;if(seaMap&&p)placeBoat(seaMap,p,"sea",false)},380)}
 let jetLine=null,jetStart=0;
 function jetBurst(e){
  if(e<0)return null;
@@ -646,7 +646,8 @@ function initMap(){
  wpLine=L.polyline([],{color:"#e5484d",weight:5,opacity:1,dashArray:"16 12",className:"mobline"}).addTo(map);
  jetLine=L.polyline([],{color:accent(),weight:5,opacity:1,dashArray:"16 12",className:"jetline"}).addTo(map);
  map.on("dragstart",manualMove);
- map.on("zoomstart",()=>{if(Date.now()>autoUntil)manualMove()});
+ map.on("zoomstart",()=>{if(Date.now()>autoUntil&&navFit){navFit=false;updateNavUI();followMap=true;paintFollow()}});
+ map.on("zoomend",()=>{if(followMap&&currentPosition&&curTab==="map"&&Date.now()>autoUntil)placeBoat(map,currentPosition,"map",true)});
  drawMapWps();
  if(currentPosition){updateMap(currentPosition[0],currentPosition[1])}
 }
@@ -659,19 +660,51 @@ function drawMapWps(){
  updateNavUI();
  if(navFit)fitTarget(true);
 }
-function offCenter(m,p,frac){const pt=m.latLngToContainerPoint(p),sz=m.getSize();return Math.abs(pt.x-sz.x/2)>sz.x*frac||Math.abs(pt.y-sz.y/2)>sz.y*frac}
+function updateLook(){
+ let d=null;
+ if(cogDeg!=null&&sogMs!=null&&sogMs>=MIN_DRIFT_SPEED)d=cogDeg;
+ else{const h=currentHeading();if(compassOn&&h!=null)d=h}
+ const tx=d==null?0:-Math.sin(rad(d)),ty=d==null?0:Math.cos(rad(d));
+ lookX+=(tx-lookX)*0.25;lookY+=(ty-lookY)*0.25;
+}
+function mapBias(){
+ const hud=document.querySelector(".mapHud"),btns=document.querySelector(".mapbtns"),box=$("map");
+ if(!hud||!btns||!box)return 0;
+ const b=box.getBoundingClientRect(),h=hud.getBoundingClientRect(),n=btns.getBoundingClientRect();
+ if(!b.height)return 0;
+ const freeTop=h.bottom-b.top+6,freeBottom=n.top-b.top-6;
+ return Math.max(-b.height*0.25,Math.min(0,(freeTop+freeBottom)/2-b.height/2));
+}
+function boatTarget(m,host){
+ const sz=m.getSize();
+ return{x:sz.x/2+lookX*0.14*sz.x,y:sz.y/2+(host==="map"?mapBias():0)+lookY*0.14*sz.y};
+}
+function placeBoat(m,p,host,animate){
+ if(!m||!p)return;
+ const sz=m.getSize(),T=boatTarget(m,host),z=m.getZoom(),bp=m.project(p,z);
+ m.setView(m.unproject([bp.x+sz.x/2-T.x,bp.y+sz.y/2-T.y],z),z,{animate:!!animate,duration:.6});
+}
+function needsPlace(m,p,host,frac){
+ const sz=m.getSize(),T=boatTarget(m,host),pt=m.latLngToContainerPoint(p);
+ return Math.abs(pt.x-T.x)>sz.x*frac||Math.abs(pt.y-T.y)>sz.y*frac;
+}
 function updateMap(lat,lon){
  if(!map||curTab!=="map")return;
  const p=[lat,lon];
  if(!posMarker)posMarker=makeBoat(map,p);else posMarker.setLatLng(p);
- if(!mapHasFix){markAuto();map.setView(p,15);mapHasFix=true;if(navFit)fitTarget(true)}
+ if(!mapHasFix){markAuto();map.setView(p,15,{animate:false});mapHasFix=true;if(navFit)fitTarget(true);else placeBoat(map,p,"map",false)}
  else if(navFit){fitTarget()}
- else if(followMap&&offCenter(map,p,.18)){
+ else if(followMap&&needsPlace(map,p,"map",0.12)){
   const now=Date.now();
-  if(now-lastPan>1000){lastPan=now;markAuto();map.panTo(p,{animate:true,duration:.45})}
+  if(now-lastPan>1000){lastPan=now;markAuto();placeBoat(map,p,"map",true)}
  }
 }
-function setFollow(on){if(on&&navFit){navFit=false;updateNavUI()}followMap=on;$("followBtn").textContent=on?"FOLLOW ON":"FOLLOW OFF";$("followBtn").classList.toggle("active",on);$("followBtn").setAttribute("aria-pressed",String(on));if(on&&currentPosition&&map){markAuto();map.panTo(currentPosition,{animate:true,duration:.35})}}
+function paintFollow(){const b=$("followBtn");b.textContent=followMap?"FOLLOW ON":"FOLLOW OFF";b.classList.toggle("active",followMap);b.setAttribute("aria-pressed",String(followMap))}
+function setFollow(on){
+ if(on&&navFit){navFit=false;updateNavUI()}
+ followMap=on;paintFollow();
+ if(on&&currentPosition&&map&&curTab==="map"){markAuto();placeBoat(map,currentPosition,"map",true)}
+}
 
 /* ---------- trip ---------- */
 function saveTrip(){if(!tripDirty)return;tripDirty=false;store.set("trip",JSON.stringify(trip));store.set("track",JSON.stringify(track))}
@@ -696,7 +729,7 @@ function recordFix(c,ts){
  }
 }
 function buildGpx(){
- let x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="HELMSMAN MK 1.8" xmlns="http://www.topografix.com/GPX/1/1">\n';
+ let x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="HELMSMAN MK 1.9" xmlns="http://www.topografix.com/GPX/1/1">\n';
  wps.forEach(w=>{x+=`<wpt lat="${w.lat}" lon="${w.lon}"><time>${new Date(w.t).toISOString()}</time><name>${esc(w.n)}</name></wpt>\n`});
  x+="<trk><name>HELMSMAN Trip</name><trkseg>\n";
  track.forEach(p=>{x+=`<trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(p[2]).toISOString()}</time></trkpt>\n`});
@@ -756,7 +789,7 @@ function startGPS(){
   cogDeg=Number.isFinite(c.heading)?c.heading:null;
   $("cog").textContent=cogDeg==null?"—":p3(cogDeg)+"°";$("cogDir").innerHTML=cogDeg==null?"&nbsp;":cardinal(cogDeg);
   $("accuracy").textContent=c.accuracy==null?"—":`±${Math.round(c.accuracy)} m`;
-  recordFix(c,pos.timestamp);maybeFetchWeather();noteSunPos();updateSea(c.latitude,c.longitude);
+  updateLook();recordFix(c,pos.timestamp);maybeFetchWeather();noteSunPos();updateSea(c.latitude,c.longitude);
   updateCogMark();updateHeadingText(true);updateMap(c.latitude,c.longitude);
   if(curTab==="trip")updateTripUI();
   $("gpsMsg").textContent=`GPS Updated: ${new Date(pos.timestamp).toLocaleTimeString("en-GB")}`;
@@ -1087,7 +1120,7 @@ function showTab(t,dir){
  curTab=t;
  ["inst","map","trip"].forEach(k=>{$("p_"+k).hidden=k!==t});
  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("on",b.getAttribute("data-t")===t));
- if(t==="map"){sizeMap();initMap();setTimeout(()=>{if(map)map.invalidateSize()},60);if(map&&currentPosition){updateMap(currentPosition[0],currentPosition[1]);updateWpUI()}}
+ if(t==="map"){sizeMap();initMap();setTimeout(()=>{if(map){map.invalidateSize();if(followMap&&currentPosition&&!navFit){markAuto();placeBoat(map,currentPosition,"map",false)}}},60);if(map&&currentPosition){updateMap(currentPosition[0],currentPosition[1]);updateWpUI()}}
  if(t==="trip"){updateTripUI();renderWpList()}
  if(t==="inst"){fitWxValues();if(seaOpen&&seaMap)setTimeout(()=>{seaMap.invalidateSize();seaCenter()},60)}
  if(t!=="map")window.scrollTo(0,0);
@@ -1146,14 +1179,14 @@ $("navToggle").onclick=()=>{if(!selWp()){openNav();return}const on=!navFit;setNa
 $("navClose").onclick=closeNav;
 $("navSheet").addEventListener("click",e=>{if(e.target===$("navSheet"))closeNav()});
 $("navStop").onclick=()=>{selId=null;saveWps();renderWpList();updateWpUI();drawMapWps();closeNav();setFollow(true)};
-$("recenter").onclick=()=>{if(map&&currentPosition){markAuto();map.panTo(currentPosition,{animate:true,duration:.35})}};
+$("recenter").onclick=()=>{if(map&&currentPosition){markAuto();placeBoat(map,currentPosition,"map",true)}};
 function setMapType(t){mapType=t;store.set("maptype",t);$("mtStreet").classList.toggle("active",t==="street");$("mtNaut").classList.toggle("active",t==="nautical");$("mtStreet").setAttribute("aria-pressed",String(t==="street"));$("mtNaut").setAttribute("aria-pressed",String(t==="nautical"));applyMapType()}
 $("mtStreet").onclick=()=>setMapType("street");$("mtNaut").onclick=()=>setMapType("nautical");
 function flashBtn(id){const b=$(id);b.classList.add("flash");setTimeout(()=>b.classList.remove("flash"),650)}
 let toastTimer=null;
 function showToast(t){const el=$("toast");el.textContent=t;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),5000)}
 $("addWp").onclick=()=>{if(addWaypoint(false)){if(navigator.vibrate)navigator.vibrate(40);flashBtn("addWp");showToast("Waypoint Set!")}};
-$("wpHide").onclick=()=>{selId=null;saveWps();updateWpUI();renderWpList();drawMapWps()};
+$("wpHide").onclick=()=>{selId=null;saveWps();updateWpUI();renderWpList();drawMapWps();setFollow(true)};
 function setVar(v){varDeg=Math.max(-30,Math.min(30,v));store.set("var",String(varDeg));$("varVal").textContent=fmtVar();drawRose();updateCompassState();updateHeadingText(true)}
 function applyVarUI(){setSwitch("swVar",varOn);$("varBox").hidden=!varOn}
 $("swVar").onclick=()=>{varOn=!varOn;store.set("varon",varOn?"1":"0");applyVarUI();drawRose();updateHeadingText(true)};
